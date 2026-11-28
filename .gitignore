@@ -1,0 +1,7 @@
+# Projekt IntelliJ jest w repo (root .gitignore ignoruje .idea/), bez ustawień lokalnych.
+/.idea/workspace.xml
+/.idea/shelf/
+/.idea/usage.statistics.xml
+/.idea/dictionaries/
+/.idea/jarRepositories.xml
+/out/

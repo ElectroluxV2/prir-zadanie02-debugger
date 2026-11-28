@@ -1,0 +1,180 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+
+<!--
+  Zrzut strony z treścią Zadania 02 (stan z 28.11.2026).
+  Źródło: https://zti.if.uj.edu.pl/Piotr.Oramus/dydaktyka/PRiR18.cwiczenia/Zadania/
+  Zmiany względem oryginału: lokalne obrazki, treść rozwinięta,
+  usunięty formularz logowania i ikony, których nie da się pobrać.
+-->
+<HTML>
+<HEAD>
+<TITLE>PRiR - Zadanie 02</TITLE>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=utf-8">
+</head>
+
+<style>
+.maxDelay, .points, .date { margin: 2px; padding: 1px;  }
+
+.maxDelay { border: 2px solid #FF9F9F;  }
+.points { border: 2px solid #B3FF5A; }
+.date { border: 2px solid #FFFA5A;  }
+
+table {    
+  background-color: #F9FBFD;    
+  color: #000000;    
+  width: 95%    
+  border: 1px solid #D7E5F2;    
+  border-collapse: collapse;    
+}    
+    
+td {    
+  border: 1px solid #D7E5F2;    
+  padding-left: 4px;    
+}  
+
+
+</style>
+
+<body style="font-family: Verdana, Arial, Helvetica, sans-serif;   font-size: 15px;">
+
+<script language="javascript" type="text/javascript">
+function jchange(o) {
+ if(document.getElementById(o).style.display=='none') {
+   document.getElementById(o).style.display='block';
+ } else {
+   document.getElementById(o).style.display='none';
+ }
+}
+</script>
+
+
+<br><h1 style="margin: 5px; margin-bottom: 15px; ">Programowanie Rozproszone i Równoległe - Studia niestacjonarne</h1><br>
+<h2 style="margin: 5px; margin-bottom: 15px;">Strona z zadaniami + interfejs systemu wysyłania rozwiązań i pytań</h2>
+<div class="notes" id="imageonly">
+<h3 style="padding: 2px; margin-left: 10px; "><center>
+<a style="text-decoration: none; color:#b00;" href="https://docs.google.com/document/d/1lRayZmAxjCPLdg3uz4EzxDL41Z8vEpaUMZidyMxeDa4/edit">
+Uwagi dotyczące wysyłania rozwiązań dostępne są przez ten <b>link</b>.
+Proszę się z nimi zapoznać!</a>
+
+<br>
+<h1></h1>
+</center>
+
+</div><div style="border: 1px solid #ABFFAB; background: #F1FFF1; padding: 3px; padding-bottom: 6px; padding-left: 5px; margin: 2px; margin-left: 5px; margin-bottom: 10px; margin-top:15px;">
+<h3>Zadanie 02 termin I. Do zdobycia maksymalnie: 3pkt.</h3><button class="button" onclick="jchange('2');">Pokaż/ukryj treść zadania.</button><div id="2" style="display:block; border: 1px solid #DBDBFF; background: #EAEAFF; padding: 1px; padding-left: 10px; margin: 2px; margin-left: 5px; margin-right: 10px;">
+<h3>Zadanie Java</h3>
+
+<h4>Idea</h4>
+
+<p>Po nieznanej planszy porusza się pewna liczba robotów. 
+Plansza ma kształt prostokąta składającego się z pól jednoznacznie
+identyfikowanych za pomocą pary: wiersz,kolumna. Roboty należy przeprowadzić
+do wyjścia. Każdy z robotów ma być sterowany osobnym wątkiem. 
+W sprzyjających warunkach (wolne miejsce obok) roboty mają poruszać się jednocześnie.
+Wątek sterujący robotem zleca wykonanie kroku w określonym kierunku.
+Po pewnym okresie czasu, przekazywana jest informacja o wyniku zlecenia ruchu.
+</p>
+
+<h4>Przykładowa plansza</h4>
+
+<img src="Robots.png">
+
+<h4>Warunki działania</h4>
+
+<ol>
+<li>Wszystkie zlecenia ruchu dla danego robota musi przekazać ten sam wątek.
+<li>Jeden wątek może sterować tylko jednym robotem.
+<li>Dwa roboty nie mogą znajdować się na tym samym polu (zderzenie).
+<li>Robot nie może przechodzić przez ściany. 
+<li>Drugie uderzenie dowolnym robotem o pole zajęte przez ścianę (zlecenie 
+ruchu w kierunku ściany), jest traktowane jako błąd.
+Pierwsze uderzenie jest naturalnym efektem braku wiedzy o tym, gdzie są 
+ściany. 
+<li>Roboty mogą znajdować się obok siebie. Program musi sobie z taką 
+sytuacją poradzić bez zderzeń pomiędzy robotami.
+<li>Programy sterujące robotów muszą działać tak, aby możliwe było wykrycie
+jednoczesnego ruchu robotów. Oczywiście, warunek ten dotyczy sytuacji, gdy roboty mają
+możliwość poruszania się.
+<li>Gdy robot nie może się poruszyć, sterujący nim wątek musi zostać uśpiony.
+<li>Używanie <code>Thread.sleep</code> jest zabronione.
+<li>Oczekuje się, że od chwili odkrycia gdzie znajduje się wyjście, wiedza ta 
+zostanie użyta przez inne roboty.
+<li>Nie ma gwarancji, że roboty będą poruszać się w identycznym tempie.
+<li>Nie wolno sztucznie spowalniać zlecenia ruchu robota, który może bezpiecznie wykonać
+ruch.
+<li>Z chwilą przekazania informacji o dotarciu przez robota do wyjścia robot ten 
+znika z planszy (wychodzi). Wątek sterujący robotem powinien zostać zakończony.
+<li>Metoda <code>moveRobotsToExit</code> ma zakończyć się, gdy wszystkie roboty dotrą 
+do wyjścia, a sterujące nimi wątki zostaną zakończone.
+<li>Metoda <code>moveDone</code> musi zostać zakończona przed kolejnym
+wykonaniem <code>moveRobot</code> dla tego samego robota.
+</ol>
+
+<h4>Dodatkowe informacje.</h4>
+
+<ol>
+<li>Metoda <code>moveDone</code> zostanie wykonana osobnym wątkiem. Wątkowi temu należy pozwolić się zakończyć.
+<li>Na pewno będzie jedno wyjście z labiryntu.
+<li>Każdy z robotów może dotrzeć do wyjścia.
+<li>Do wyjścia może prowadzić więcej niż jedna ścieżka
+<li>Labirynt może posiadać pętle.
+<li>Kolejność wykonania metod interfejsu <code>Robots</code>
+<ol>
+<li><code>boardSize</code>
+<li><code>setRobotControllers</code>
+<li><code>initialPositions</code>
+<li><code>moveRobotsToExit</code>
+</ol>
+<li>Tylko metoda <code>moveRobotsToExit</code> ma prawo wykonywać się dłużej od 0.1 sekundy.
+</ol>
+
+<h4>Dodatkowe ustalenia</h4>
+
+<ol>
+<li>Wątek sterujący robota należy także zatrzymywać, gdy robot oczekuje na wykonanie ruchu.
+<li>Dwa (i więcej robotów) nie mogą jednocześnie starać się wejść na to samo pole zajmowane przez
+ścianę.
+</ol>
+
+<h4>Dostarczanie rozwiązania</h4>
+
+<ol>
+<li>Proszę o dostarczenie kodu <b>źródłowego</b> klasy <code class="expectedclass">RobotEscapeCoordinator</code>.
+W klasie można umieścić własne metody i pola. Klasa ma implementować interfejs <code>Robots</code>.
+
+<li>Proszę nie używać pakietów. Klasa powinna mieć konstruktor bezparametrowy i ten zostanie użyty do utworzenia
+obiektu do testu.
+
+<li>Proszę nie używać pól statycznych. Test będzie używać wielu obiektów klasy <code>RobotEscapeCoordinator</code>,
+działania na jednym obiekcie, nie mogą wpływać na zachowanie innych obiektów.
+
+<li>Plik z rozwiązaniem może zawierać inne klasy (wiele klas w <b>jednym</b> pliku), ale tylko klasa <code>RobotEscapeCoordinator</code> może być publiczna.
+
+<li>Kodu, który sam dostarczam nie wolno modyfikować. W trakcie testów używany będzie w 
+takiej formie, w jakiej został udostępniony. Proszę nie dołączać go do rozwiązań. 
+Będzie dostępny w trakcie testów.
+
+<li>Program będzie testowany za pomocą czystego środowiska Java w wersji 25.
+
+</ol>
+
+<h4>Linki:</h4>
+
+<ul>
+<li>Link do kodu źródłowego: 
+<a href="https://zti.if.uj.edu.pl/Piotr.Oramus/dydaktyka/PRiR18.cwiczenia/Zadania/Zadanie02/src"> - tutaj - </a> (kopia w repo: <a href="../src/">projects/zadanie02/src/</a>)
+<li>Link do wygenerowanej dokumentacji: 
+<a href="https://zti.if.uj.edu.pl/Piotr.Oramus/dydaktyka/PRiR18.cwiczenia/Zadania/Zadanie02/doc"> - tutaj - </a> (lokalnie: <code>projects/zadanie02/zad02.sh doc</code>)
+</ul>
+
+
+
+</div>
+<div style="border: 1px solid black; background: #F4FFFA;padding: 10px; margin: 15px;"><span class="points"> Punktacja: do 3pkt. </span>
+<span class="deadline"> Zadawanie pytań do: 2026-12-06 </span>
+<span class="deadline"> Nadsyłanie rozwiązań do: 2026-12-13 </span>
+<br><br><span class="questionsInfo">Do zadania zgłoszono pytań: 0, a liczba odpowiedzi to: 0</span>&nbsp;&nbsp;<span class="button"><a style="text-decoration: none;" href="https://zti.if.uj.edu.pl/Piotr.Oramus/dydaktyka/PRiR18.cwiczenia/Zadania/?project_id=2">&nbsp;&nbsp;LINK do bazy pytań/odpowiedzi.&nbsp;&nbsp;</a></span><br><br><span style="color: darkblue; margin-left:8px;">Możliwość dostarczania rozwiązań włączy się automatycznie po zakończeniu okresu zadawania pytań.</span><br></div><hr><hr><hr></div>
+
+
+</body>
+</html>

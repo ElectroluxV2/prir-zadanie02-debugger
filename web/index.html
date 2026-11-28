@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zadanie 02: roboty w labiryncie</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  // motyw jak w systemie, ustawiony przed pierwszym rysowaniem (bez mignięcia jasnej strony)
+  document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+</script>
+</head>
+<body>
+<header>
+  <form id="params" autocomplete="off">
+    <label>seed <input id="seed" size="9" spellcheck="false" title="Ten sam seed daje tę samą planszę i roboty"></label>
+    <button type="button" id="dice" title="Nowy losowy seed">Losuj</button>
+    <label title="Wysokość planszy: liczba wierszy (nieparzysta, 5–99; puste = z seeda)">H <input id="rows" aria-label="Wiersze (wysokość)" type="number" min="5" max="99" step="2" placeholder="auto"></label>
+    <label title="Szerokość planszy: liczba kolumn (nieparzysta, 5–99; puste = z seeda)">W <input id="cols" aria-label="Kolumny (szerokość)" type="number" min="5" max="99" step="2" placeholder="auto"></label>
+    <label title="Liczba robotów (1–200; puste = z seeda)">R <input id="robots" aria-label="Liczba robotów" type="number" min="1" max="200" placeholder="auto"></label>
+    <button type="button" id="copy" class="icon" title="Kopiuj link do tej planszy (seed i parametry)" aria-label="Kopiuj link"><svg class="i-link" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg><svg class="i-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+    <button type="button" id="save" class="icon" data-help="save" aria-label="Zapisz przebieg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-2z"/><path d="M8 3v5h7V3"/><rect x="7" y="13" width="10" height="7" rx="1"/></svg></button>
+    <button type="button" id="runsBtn" class="icon" data-help="runs" aria-label="Zapisane przebiegi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+    <button type="button" id="backLive" hidden title="Zamknij plik i wróć do przebiegów z serwera">Wróć do serwera</button>
+  </form>
+  <div class="chips"><span id="buildChip" class="chip stat busy" data-help="build" tabindex="0">kompilacja</span><button type="button" id="runChip" class="chip run busy" data-help="connecting" title="Kliknij: podsumowanie przebiegu (S)">łączenie</button><button type="button" id="stop" class="tool" data-help="runIndependently" title="Uruchom (X)" aria-label="Uruchom"><svg class="i-run" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.3-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/></svg><svg class="i-stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button></div>
+</header>
+
+<div id="buildErr" hidden><div class="title">Błąd kompilacji (popraw plik, przebieg uruchomi się sam)</div><pre></pre></div>
+
+<main>
+  <section id="mapPane">
+    <div class="toolbar">
+      <label title="Widoczność prawdziwej mapy pod tym, co odkryły roboty">mapa <input id="mapAlpha" type="range" min="0" max="1" step="0.05" value="0.3"></label>
+      <label><input id="showKnown" type="checkbox" checked> odkryte</label>
+      <label><input id="showTrails" type="checkbox" checked> ślady</label>
+      <span id="info" class="muted" hidden>
+        <span class="stat" data-help="size" tabindex="0" id="iSize"></span> ·
+        <span class="stat" data-help="inFlight" tabindex="0">w ruchu: <b id="iFlight"></b></span> ·
+        <span class="stat" data-help="exited" tabindex="0">wyszło: <b id="iExited"></b></span> ·
+        <span class="stat" data-help="errors" tabindex="0">błędy: <b id="iErrors"></b></span> ·
+        <span class="stat" data-help="warnings" tabindex="0">uwagi: <b id="iWarnings"></b></span>
+      </span>
+    </div>
+    <div id="mapWrap" class="canvasWrap" tabindex="0" data-ctx="map" aria-label="Mapa (klawisz 1)"><canvas id="map"></canvas><div id="tip" hidden></div></div>
+    <div class="legend">
+      <span><i class="sw wall"></i>ściana odkryta</span>
+      <span><i class="sw wall ghost"></i>ściana nieodkryta</span>
+      <span><i class="sw seen"></i>przejście odwiedzone</span>
+      <span><i class="sw hit2"></i>ściana uderzona ≥2 razy</span>
+      <span><i class="sw exit"></i>wyjście</span>
+      <span class="muted">strzałka przerywana: ruch zlecony, czeka na moveDone</span>
+    </div>
+  </section>
+
+  <aside id="side">
+    <div id="robotsList" tabindex="0" data-ctx="robots" aria-label="Roboty (klawisz 3)"></div>
+    <div class="filters">
+      <select id="robotFilter"><option value="">wszystkie roboty</option></select>
+      <label><input type="checkbox" data-kind="request" checked>moveRobot</label>
+      <label><input type="checkbox" data-kind="response" checked>moveDone</label>
+      <label title="Koniec wywołania moveDone (czas trwania)"><input type="checkbox" data-kind="moveDoneEnd">koniec moveDone</label>
+      <label><input type="checkbox" data-kind="call" checked>Robots</label>
+      <label><input type="checkbox" data-kind="error" checked>błędy</label>
+      <label><input type="checkbox" data-kind="warn" checked>uwagi</label>
+      <label><input type="checkbox" data-kind="log" checked>wypisy</label>
+    </div>
+    <div id="events" tabindex="0" data-ctx="events" aria-label="Zdarzenia (klawisz 4)"></div>
+  </aside>
+
+  <section id="timePane">
+    <div class="toolbar">
+      <button id="first" title="Początek (Home)">|◀</button>
+      <button id="prev" title="Poprzednie zdarzenie z listy (←)">◀</button>
+      <button id="play" title="Odtwarzaj (spacja)">▶</button>
+      <button id="next" title="Następne zdarzenie z listy (→)">▶|</button>
+      <select id="playRate" title="Tempo odtwarzania">
+        <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="1" selected>1×</option><option value="4">4×</option>
+      </select>
+      <button id="live" title="Na żywo: kursor za ostatnim zdarzeniem (L)">na żywo</button>
+      <span id="clock" class="mono stat" data-help="clock" tabindex="0"></span>
+      <span class="muted">mysz: klik/przeciąganie przewija · kółko przybliża · shift+kółko przesuwa · dwuklik: całość</span>
+    </div>
+    <div id="timeWrap" class="canvasWrap" tabindex="0" data-ctx="timeline" aria-label="Oś czasu (klawisz 2)"><canvas id="timeline"></canvas></div>
+  </section>
+</main>
+<footer id="keys" aria-live="polite"></footer>
+<div id="shortcuts" hidden role="dialog" aria-label="Skróty klawiszowe"></div>
+<dialog id="summary" aria-label="Podsumowanie przebiegu"></dialog>
+<dialog id="runs" aria-label="Zapisane przebiegi"></dialog>
+<div id="toast" role="status" hidden></div>
+<input id="fileInput" type="file" accept=".ndjson,.jsonl,.json,application/x-ndjson" hidden>
+<div id="pop" role="tooltip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

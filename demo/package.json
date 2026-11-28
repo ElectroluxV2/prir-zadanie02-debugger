@@ -1,0 +1,12 @@
+{
+  "name": "zad02-demo",
+  "private": true,
+  "type": "module",
+  "description": "Nagrywanie filmu z podglądem Zadania 02 (Playwright + ffmpeg)",
+  "scripts": {
+    "record": "node record.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}
