@@ -1,6 +1,6 @@
 # Zadanie 02: roboty w labiryncie — debugger (Java 25)
 
-<!-- FILM -->
+https://github.com/user-attachments/assets/48aba707-1990-4efe-a5dd-d7fd0f8628f6
 
 ![Zapowiedź: mapa na żywo, statystyki przebiegu, debugger w IntelliJ obok strony](demo/teaser.gif)
 
