@@ -1,8 +1,12 @@
 # Zadanie 02: roboty w labiryncie — debugger (Java 25)
 
+<!-- FILM -->
+
+![Zapowiedź: mapa na żywo, statystyki przebiegu, debugger w IntelliJ obok strony](demo/teaser.gif)
+
 Podgląd na żywo rozwiązania Zadania 02 z Programowania Rozproszonego i Równoległego: symulator w czystej Javie (`runner/`) uruchamia `RobotEscapeCoordinator` tak jak test prowadzącego i sprawdza zasady zadania, a strona (`web/`, canvas, bez bibliotek) pokazuje przebieg: mapę z tym, co odkryły roboty, oś czasu ruchów, listę wywołań interfejsu, błędy i podsumowanie. Przebieg uruchomiony z IntelliJ (także pod debuggerem) też trafia na stronę.
 
-W `solution/` jest tylko rozwiązanie startowe (punkt wyjścia, nie rozwiązanie zadania). Treść zadania: [`tresc/index.html`](tresc/index.html). Film z prezentacją nagrywa [`demo/`](demo) (Playwright + ffmpeg). Otwórz w IntelliJ IDEA folder tego repo.
+W `solution/` jest tylko rozwiązanie startowe (punkt wyjścia, nie rozwiązanie zadania). Treść zadania: [`tresc/index.html`](tresc/index.html). Film z prezentacją nagrywają skrypty z [`demo/`](demo/README.md) (Playwright + ffmpeg, opis tam). Otwórz w IntelliJ IDEA folder tego repo.
 
 ## 1. Co zainstalować
 

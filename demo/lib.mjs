@@ -7,7 +7,7 @@ export const W = 1920, H = 1080;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Nagrywa stronę klatka po klatce z czasem z CDP; stop() składa mp4 o stałych 30 kl./s. */
-export async function startCapture(page, dir) {
+export async function startCapture(page, dir, { width = W, height = H } = {}) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const cdp = await page.context().newCDPSession(page);
@@ -19,10 +19,11 @@ export async function startCapture(page, dir) {
     writes.push(Promise.resolve().then(() => writeFileSync(file, Buffer.from(data, 'base64'))));
     cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
-  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: width, maxHeight: height, everyNthFrame: 1 });
   const t0 = Date.now();
   return {
     t0,
+    get firstFrameMs() { return frames.length ? frames[0].ts * 1000 : null; },
     async stop(out) {
       await cdp.send('Page.stopScreencast');
       await Promise.all(writes);
@@ -37,7 +38,7 @@ export async function startCapture(page, dir) {
       const list = join(dir, 'list.ffconcat');
       writeFileSync(list, lines.join('\n') + '\n');
       const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list,
-        '-vf', `fps=30,scale=${W}:${H}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', out], { stdio: 'inherit' });
+        '-vf', `fps=30,scale=${width}:${height}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', out], { stdio: 'inherit' });
       if (r.status !== 0) throw new Error('ffmpeg: ' + r.status);
       return { frames: frames.length, seconds: frames.at(-1).ts - frames[0].ts };
     },
