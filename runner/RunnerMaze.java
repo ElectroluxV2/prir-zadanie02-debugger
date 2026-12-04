@@ -9,7 +9,7 @@ import java.util.Random;
 
 /**
  * Losowa plansza Zadania 02, jak na rysunku w treści: każde pole jest ścianą albo przejściem,
- * brzeg planszy to ściany, jedno przejście przy brzegu to wyjście.
+ * brzeg planszy to ściany, jedno losowe przejście (w dowolnym miejscu) to wyjście.
  * <p>
  * Przejścia to labirynt (DFS po polach o nieparzystych współrzędnych), w którym potem
  * losowo usuwamy część ścian, więc są pętle i do wyjścia prowadzi zwykle więcej niż jedna
@@ -35,10 +35,8 @@ final class RunnerMaze {
 		for (int r = 1; r < rows - 1; r++)
 			for (int c = 1; c < cols - 1; c++)
 				if (!wall[r][c]) free.add(new Position(r, c));
-		List<Position> edge = free.stream()
-				.filter(p -> p.row() == 1 || p.col() == 1 || p.row() == rows - 2 || p.col() == cols - 2)
-				.toList();
-		exit = edge.get(rnd.nextInt(edge.size()));
+		// Wyjście to dowolne przejście, także w środku planszy: rozwiązanie nie może zakładać brzegu.
+		exit = free.get(rnd.nextInt(free.size()));
 		free.remove(exit);
 		Collections.shuffle(free, rnd);
 		int n = Math.max(1, Math.min(robots, free.size()));
