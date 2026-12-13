@@ -6,7 +6,7 @@ https://github.com/user-attachments/assets/48aba707-1990-4efe-a5dd-d7fd0f8628f6
 
 Podgląd na żywo rozwiązania Zadania 02 z Programowania Rozproszonego i Równoległego: symulator w czystej Javie (`runner/`) uruchamia `RobotEscapeCoordinator` tak jak test prowadzącego i sprawdza zasady zadania, a strona (`web/`, canvas, bez bibliotek) pokazuje przebieg: mapę z tym, co odkryły roboty, oś czasu ruchów, listę wywołań interfejsu, błędy i podsumowanie. Przebieg uruchomiony z IntelliJ (także pod debuggerem) też trafia na stronę.
 
-W `solution/` jest tylko rozwiązanie startowe (punkt wyjścia, nie rozwiązanie zadania). Treść zadania: [`tresc/index.html`](tresc/index.html). Film z prezentacją nagrywają skrypty z [`demo/`](demo/README.md) (Playwright + ffmpeg, opis tam). Otwórz w IntelliJ IDEA folder tego repo.
+W `solution/` jest rozwiązanie autora (v2, wysłane w terminie I, © Mateusz Budzisz, wszelkie prawa zastrzeżone); rozwiązanie startowe, od którego można zacząć własne, jest w historii repo (`git show 1512b3e:solution/RobotEscapeCoordinator.java`). Treść zadania: [`tresc/index.html`](tresc/index.html). Film z prezentacją nagrywają skrypty z [`demo/`](demo/README.md) (Playwright + ffmpeg, opis tam). Otwórz w IntelliJ IDEA folder tego repo.
 
 ## 1. Co zainstalować
 
