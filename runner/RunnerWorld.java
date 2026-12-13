@@ -210,8 +210,16 @@ final class RunnerWorld {
 		}
 	}
 
+	/** Robot, którym steruje wątek (do przypisania błędu z RunnerCpu), albo null. */
+	Integer robotOf(Thread t) {
+		synchronized (lock) {
+			SimRobot r = t == null ? null : owners.get(t);
+			return r == null ? null : r.id;
+		}
+	}
+
 	/** Podsumowanie po końcu moveRobotsToExit albo po limicie czasu. */
-	void finish(boolean returned, double runMs) {
+	void finish(boolean returned, double runMs, Map<String, Object> cpu) {
 		long deadline = System.nanoTime() + 1_000_000_000L;
 		int exited = 0;
 		synchronized (lock) {
@@ -240,7 +248,7 @@ final class RunnerWorld {
 		RunnerOut.emit("end", "ok", returned && exited == robots.size() && RunnerOut.errors() == 0,
 				"returned", returned, "ms", Math.round(runMs * 100) / 100.0, "moves", moves,
 				"exited", exited, "robots", robots.size(), "errors", RunnerOut.errors(),
-				"warnings", RunnerOut.warnings(), "maxInFlight", maxInFlight);
+				"warnings", RunnerOut.warnings(), "maxInFlight", maxInFlight, "cpu", cpu);
 	}
 
 	/** Kontroler jednego robota, przekazywany rozwiązaniu. */

@@ -14,7 +14,9 @@
 //   na porcie PORT+1, dostaje parametry ostatnio otwartej karty i wysyła do niej zdarzenia; po
 //   odświeżeniu strony aktywny przebieg i jego zdarzenia są ponownie podpinane; puls co
 //   250 ms, jego brak ponad 1 s to „wstrzymany” (debugger zatrzymał JVM),
-// - POST /api/open?file=X.java&line=N otwiera plik źródłowy w IntelliJ IDEA (linie stosu na stronie).
+// - POST /api/open?file=X.java&line=N otwiera plik źródłowy w IntelliJ IDEA (linie stosu na stronie),
+// - GET /api/suite: lista testów serii „A teraz mnie wypierdol” (runner/RunnerScenarios.java);
+//   test to zwykły przebieg z parametrem scenario=mapa/wariant.
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
@@ -115,6 +117,8 @@ function cleanParams(q) {
   };
   num('rows', 5, 99, true); num('cols', 5, 99, true); num('robots', 1, 200, true);
   num('loops', 0, 1); num('speed', 0.01, 100); num('timeout', 0.1, 3600);
+  const sc = q.get('scenario'); // test z serii „A teraz mnie wypierdol” (RunnerScenarios)
+  if (sc && /^[a-z0-9-]{1,30}\/[a-z0-9-]{1,30}$/.test(sc)) p.scenario = sc;
   return p;
 }
 
@@ -249,7 +253,18 @@ function openInIde(name, line) {
 
 // ---------- HTTP ----------
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+// Lista testów serii z runnera (java Runner --suite-list), od nowa po każdej kompilacji.
+let suiteCache = null;
+async function suiteList() {
+  if (suiteCache?.build === build.n) return suiteCache.tests;
+  const { code, out } = await run(JAVA, ['-Dfile.encoding=UTF-8', '-cp', CLASSES, 'Runner', '--suite-list']);
+  const line = out.split('\n').find((l) => l.startsWith('{"type":"suite"'));
+  if (code !== 0 || !line) throw new Error(out.trim() || `kod ${code}`);
+  suiteCache = { build: build.n, tests: JSON.parse(line).tests };
+  return suiteCache.tests;
+}
+
+const TYPES = { '.mp4': 'video/mp4', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -302,6 +317,17 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify({ opened: rel }));
     return;
   }
+  if (url.pathname === '/api/suite') {
+    if (!build.ok) { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'kompilacja nie przeszła' })); return; }
+    suiteList().then((tests) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ tests }));
+    }, (e) => {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: String(e.message || e) }));
+    });
+    return;
+  }
   if (url.pathname === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify({ build, sessions: sessions.size, linkPort: LINK_PORT, runsDir: join(ROOT, 'przebiegi') }));
@@ -314,7 +340,17 @@ const server = createServer((req, res) => {
     res.end('404 ' + url.pathname);
     return;
   }
-  res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  const type = TYPES[extname(file)] || 'application/octet-stream';
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (range && type === 'video/mp4') { // film z serii testów: przeglądarka pobiera wideo kawałkami
+    const data = readFileSync(file);
+    const start = range[1] ? Number(range[1]) : Math.max(0, data.length - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
+    res.end(data.subarray(start, end + 1));
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store', ...(type === 'video/mp4' ? { 'Accept-Ranges': 'bytes' } : {}) });
   res.end(readFileSync(file));
 });
 

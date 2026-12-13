@@ -50,3 +50,36 @@ Przed wysłaniem rozwiązania sprawdź je tak, jak zrobi to test prowadzącego (
 ```bash
 ./zad02.sh check
 ```
+
+## 3. Seria testów „A teraz mnie wypierdol”
+
+Czaszka obok przycisku Uruchom (prawy górny róg strony `www`) uruchamia po kolei spreparowane testy z [`runner/RunnerScenarios.java`](runner/RunnerScenarios.java). Plansze 41×41:
+
+| mapa | opis |
+|---|---|
+| same pętle | słupki co drugie pole: wszędzie pętle, wyjście w środku |
+| pusta plansza | tylko ramka ze ścian i wyjście przy rogu |
+| długi tunel | wąż bez rozgałęzień, jedyna droga do wyjścia na jego końcu |
+| spirala | jedna droga zwinięta w spiralę, wyjście w środku |
+| grzebień | korytarz u góry i 20 długich ślepych zębów, wyjście na dnie ostatniego |
+| labirynt DFS | doskonały labirynt (bez pętli), wyjście najdalej od środka |
+| pokoje | 16 pokoi 9×9 połączonych drzwiami szerokości jednego pola |
+| wąskie gardło | dwie hale połączone jednym polem |
+| krzyż | wyjście w środku, cztery lustrzane ćwiartki (dwie osie symetrii), roboty ustawione symetrycznie |
+| wachlarz dróg | pasy o różnej liczbie zakrętów schodzą się do wspólnego korytarza |
+
+Każda mapa w pięciu wariantach: 1 robot, 3 roboty obok siebie (tak, żeby ruszyć mógł się jak najmniejszy z nich, np. w ślepym zaułku tylko pierwszy), 3 roboty losowo, 50% wolnych pól to roboty i roboty na każdym polu poza wyjściem. Najpierw idą wszystkie mapy z jednym robotem, potem kolejne warianty.
+
+Test jest zaliczony, gdy wszystkie roboty wyjdą, `moveRobotsToExit` się zakończy i nie będzie żadnego błędu. Limit czasu to 6 × czas typowego rozwiązania, najmniej 5 s. Prowadzący w odpowiedzi na pytanie o limit napisał, że będzie on kilkukrotnie dłuższy niż czas typowego rozwiązania i ma wyłapać programy, które nie działają. Typowe rozwiązanie robi (2 × wolne pola + roboty) ruchów: robot, który nie zna mapy, w najgorszym razie obchodzi ją całą tam i z powrotem, roboty robią to równolegle, a wyjście przyjmuje jednego robota na ruch. Ruch trwa 3–11 ms (tempo 20, średnio 7 ms). Cała seria trwa najwyżej ok. 83 min (suma limitów), zwykle ok. 30 min.
+
+Runner mierzy też czas procesora wątków rozwiązania (`runner/RunnerCpu.java`). Wątek, który czeka na wynik ruchu albo na wolne pole, ma spać. Ponad 80% rdzenia przez 2 s dla jednego wątku albo ponad 2 rdzenie dla wszystkich razem to błąd „aktywne czekanie”.
+
+Seria staje na pierwszym niezaliczonym teście. Wtedy leci film (`web/meme.mp4`), a po nim pojawia się okno z wynikiem i listą testów. Ponowne kliknięcie czaszki w trakcie serii ją przerywa. Chip „testy” obok czaszki otwiera listę testów z ostatnimi wynikami, a ▶ w wierszu uruchamia tylko ten jeden test (też z filmem, gdy padnie). Po niezaliczonym teście można go powtórzyć albo puścić serię dalej od niego. Test ma też własny adres, np. <http://localhost:8025/?seed=test-tunel-3-obok&scenario=tunel%2F3-obok>, i wtedy zielony trójkąt uruchamia go jak zwykły przebieg. Ta sama seria w terminalu:
+```bash
+./zad02.sh suite
+```
+
+Jeden test w terminalu:
+```bash
+./zad02.sh run --scenario tunel/3-obok
+```

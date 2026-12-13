@@ -47,6 +47,10 @@ public final class Runner {
 		boolean debugger = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
 				.anyMatch(x -> x.contains("jdwp"));
 		RunnerWorld.debugger = debugger;
+		if (a.containsKey("suite-list")) {
+			RunnerOut.emit("suite", "tests", RunnerScenarios.describe());
+			return;
+		}
 		String seed = a.getOrDefault("seed", randomSeed());
 		long hash = RunnerMaze.seedHash(seed);
 		Random rnd = new Random(hash);
@@ -61,7 +65,19 @@ public final class Runner {
 		double speed = Math.clamp(doubleArg(a, "speed", 1), 0.01, 100);
 		double timeout = Math.clamp(doubleArg(a, "timeout", 60), 0.1, 3600);
 
-		RunnerMaze maze = new RunnerMaze(rows, cols, robots, loops, rnd);
+		// Test z serii (--scenario mapa/wariant): gotowa plansza, tempo i limit czasu z RunnerScenarios.
+		RunnerScenarios.Scenario scenario = a.containsKey("scenario") ? RunnerScenarios.find(a.get("scenario")) : null;
+		RunnerMaze maze;
+		if (scenario != null) {
+			maze = RunnerScenarios.build(scenario);
+			rows = maze.rows;
+			cols = maze.cols;
+			loops = 0;
+			speed = RunnerScenarios.SPEED;
+			if (!a.containsKey("timeout")) timeout = RunnerScenarios.timeoutS(maze); // jawny --timeout wygrywa
+		} else {
+			maze = new RunnerMaze(rows, cols, robots, loops, rnd);
+		}
 		RunnerWorld world = new RunnerWorld(maze, hash, speed);
 
 		RunnerOut.captureStdStreams();
@@ -79,6 +95,11 @@ public final class Runner {
 		params.put("minDelay", world.minDelay());
 		params.put("maxDelay", world.maxDelay());
 		params.put("debugger", debugger);
+		if (scenario != null) {
+			params.put("scenario", scenario.id());
+			params.put("scenarioLabel", scenario.label());
+			params.put("typicalMoves", RunnerScenarios.typicalMoves(maze));
+		}
 		List<Map<String, Object>> rs = world.robots.stream().map(r -> {
 			Map<String, Object> m = new LinkedHashMap<>();
 			m.put("id", r.id);
@@ -91,19 +112,21 @@ public final class Runner {
 			RunnerOut.warn(null, "JVM pod debuggerem: bez limitu czasu (--timeout) i bez sprawdzania 100 ms dla "
 					+ "boardSize, setRobotControllers, initialPositions i moveDone");
 
+		// Wątki istniejące przed rozwiązaniem nie są mierzone (RunnerCpu).
+		RunnerCpu cpu = new RunnerCpu(world::robotOf);
 		Robots solution;
 		try {
 			Class<?> c = Class.forName("RobotEscapeCoordinator");
 			solution = (Robots) c.getDeclaredConstructor().newInstance();
 		} catch (ClassNotFoundException e) {
 			RunnerOut.error(null, "brak klasy RobotEscapeCoordinator (solution/RobotEscapeCoordinator.java)");
-			world.finish(false, 0);
+			world.finish(false, 0, null);
 			Runtime.getRuntime().halt(0);
 			return;
 		} catch (ReflectiveOperationException | ClassCastException e) {
 			RunnerOut.error(null, "nie da się utworzyć RobotEscapeCoordinator konstruktorem bezparametrowym "
 					+ "jako Robots: " + RunnerOut.trace(e));
-			world.finish(false, 0);
+			world.finish(false, 0, null);
 			Runtime.getRuntime().halt(0);
 			return;
 		}
@@ -125,6 +148,7 @@ public final class Runner {
 			}
 		}, "moveRobotsToExit");
 		main.start();
+		cpu.start();
 		main.join(debugger ? 0 : (long) (timeout * 1000));
 		double ms = RunnerOut.now() - t0;
 		boolean returned = !main.isAlive();
@@ -133,7 +157,7 @@ public final class Runner {
 		} else {
 			RunnerOut.error(null, "moveRobotsToExit nie zakończyła się w " + timeout + " s (limit runnera, --timeout)");
 		}
-		world.finish(returned, ms);
+		world.finish(returned, ms, cpu.stop());
 		// halt: zawieszone wątki rozwiązania nie mogą zatrzymać procesu.
 		Runtime.getRuntime().halt(0);
 	}
@@ -156,7 +180,7 @@ public final class Runner {
 		Map<String, String> m = new HashMap<>();
 		for (int i = 0; i < args.length; i++) {
 			if (!args[i].startsWith("--")) throw new IllegalArgumentException("nieznany argument: " + args[i]);
-			if (args[i].equals("--www")) m.put("www", "");
+			if (List.of("--www", "--suite-list").contains(args[i])) m.put(args[i].substring(2), "");
 			else if (i + 1 < args.length) m.put(args[i].substring(2), args[++i]);
 			else throw new IllegalArgumentException("brak wartości: " + args[i]);
 		}

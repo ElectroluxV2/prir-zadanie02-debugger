@@ -23,7 +23,7 @@
     <button type="button" id="runsBtn" class="icon" data-help="runs" aria-label="Zapisane przebiegi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
     <button type="button" id="backLive" hidden title="Zamknij plik i wróć do przebiegów z serwera">Wróć do serwera</button>
   </form>
-  <div class="chips"><span id="buildChip" class="chip stat busy" data-help="build" tabindex="0">kompilacja</span><button type="button" id="runChip" class="chip run busy" data-help="connecting" title="Kliknij: podsumowanie przebiegu (S)">łączenie</button><button type="button" id="stop" class="tool" data-help="runIndependently" title="Uruchom (X)" aria-label="Uruchom"><svg class="i-run" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.3-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/></svg><svg class="i-stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button></div>
+  <div class="chips"><span id="buildChip" class="chip stat busy" data-help="build" tabindex="0">kompilacja</span><button type="button" id="runChip" class="chip run busy" data-help="connecting" title="Kliknij: podsumowanie przebiegu (S)">łączenie</button><button type="button" id="stop" class="tool" data-help="runIndependently" title="Uruchom (X)" aria-label="Uruchom"><svg class="i-run" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.3-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/></svg><svg class="i-stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button><button type="button" id="suite" class="tool" data-help="suite" aria-label="A teraz mnie wypierdol"><svg class="i-skull" viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 2C6.9 2 3 5.8 3 10.6c0 2.7 1.2 5 3.3 6.5V20a1.5 1.5 0 0 0 1.5 1.5H9V19h1.6v2.5h2.8V19H15v2.5h1.2a1.5 1.5 0 0 0 1.5-1.5v-2.9c2.1-1.5 3.3-3.8 3.3-6.5C21 5.8 17.1 2 12 2zM8.6 15.2a2.4 2.4 0 1 1 0-4.8 2.4 2.4 0 0 1 0 4.8zm6.8 0a2.4 2.4 0 1 1 0-4.8 2.4 2.4 0 0 1 0 4.8zM12 15.3l1.3 2.3h-2.6z"/></svg><svg class="i-stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button><button type="button" id="suiteChip" class="chip run" hidden title="Seria testów: kliknij, żeby zobaczyć listę"></button></div>
 </header>
 
 <div id="buildErr" hidden><div class="title">Błąd kompilacji (popraw plik, przebieg uruchomi się sam)</div><pre></pre></div>
@@ -88,6 +88,8 @@
 <div id="shortcuts" hidden role="dialog" aria-label="Skróty klawiszowe"></div>
 <dialog id="summary" aria-label="Podsumowanie przebiegu"></dialog>
 <dialog id="runs" aria-label="Zapisane przebiegi"></dialog>
+<dialog id="suiteDlg" aria-label="Seria testów"></dialog>
+<div id="meme" hidden><video id="memeVideo" src="meme.mp4" playsinline preload="auto"></video><div class="skip">kliknij albo Esc: pomiń</div></div>
 <div id="toast" role="status" hidden></div>
 <input id="fileInput" type="file" accept=".ndjson,.jsonl,.json,application/x-ndjson" hidden>
 <div id="pop" role="tooltip" hidden></div>

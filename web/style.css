@@ -189,12 +189,15 @@ td.err { color: var(--err); font-weight: 600; }
 
 .filters { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .filters label { gap: 3px; }
-#events { flex: 1; overflow: auto; font-size: 12px; }
-.ev { display: grid; grid-template-columns: 64px 62px 1fr; gap: 6px; padding: 2px 8px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+#events { flex: 1; overflow: auto; font-size: 12px; position: relative; contain: strict; }
+/* lista wirtualna (app.js renderRows): wysokość z #evSpacer, widoczne wiersze w #evWin */
+#evSpacer { width: 1px; }
+#evWin { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+.ev { display: grid; grid-template-columns: 64px 62px 1fr; gap: 6px; height: 20px; box-sizing: border-box; padding: 2px 8px; border-bottom: 1px solid var(--line-soft); cursor: pointer; line-height: 15px; overflow: hidden; }
 .ev:hover { background: var(--hover); }
 .ev .t { color: var(--muted); text-align: right; }
 .ev .who { font-weight: 600; white-space: nowrap; }
-.ev .msg { white-space: pre-wrap; word-break: break-word; }
+.ev .msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ev.future { opacity: .4; }
 .ev.cur { background: var(--row-cur); }
 .k-request .msg::before { content: "→ "; color: var(--muted); }
@@ -364,3 +367,40 @@ button.tool svg { width: 16px; height: 16px; }
 a.src { color: var(--focus); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
 a.src:hover { text-decoration-style: solid; }
 #pop code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+
+/* seria testów „A teraz mnie wypierdol”: czaszka obok Uruchom, film po porażce, dialog z wynikiem */
+#suite { --c: var(--skull); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid var(--c); }
+#suite:hover { background: color-mix(in srgb, var(--c) 26%, transparent); }
+#suite.running { --c: var(--stop); }
+#suite .i-skull { fill: var(--skull); }
+#suite .i-stop { fill: var(--stop); display: none; }
+#suite.running .i-skull { display: none; }
+#suite.running .i-stop { display: block; }
+:root { --skull: #8a63d2; }
+:root[data-theme=dark] { --skull: #a98ae6; }
+#suiteChip { font-variant-numeric: tabular-nums; }
+#meme { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: #000; cursor: pointer; }
+#meme[hidden] { display: none; }
+#meme video { width: 100%; height: 100%; object-fit: contain; }
+#meme .skip { position: absolute; right: 16px; bottom: 12px; color: #aaa; font-size: 12px; }
+dialog#suiteDlg {
+  width: min(900px, 94vw); max-height: 88vh; padding: 0; overflow: auto;
+  color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 16px 60px rgba(0, 0, 0, .35);
+}
+dialog#suiteDlg::backdrop { background: rgba(0, 0, 0, .55); }
+.suite-list { width: 100%; border-collapse: collapse; font-size: 12px; }
+.suite-list th, .suite-list td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--line-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.suite-list th { color: var(--muted); font-weight: 500; }
+.suite-list td.num { text-align: right; }
+.suite-list tr.cur td { background: var(--focus-soft); }
+.suite-list .ok { color: var(--ok); font-weight: 600; }
+.suite-list .bad { color: var(--err); font-weight: 600; }
+.suite-list .muted { color: var(--muted); }
+.suite-about { margin: 0; color: var(--muted); }
+.suite-fail { padding: 10px 12px; border: 1px solid var(--err); border-radius: 8px; background: var(--errbox-bg); }
+.suite-fail ul { margin: 6px 0 0; padding-left: 18px; }
+.suite-fail li { margin: 2px 0; white-space: pre-wrap; }
+.suite-list button.run1 { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; padding: 0; border-radius: 5px; border: 1px solid var(--run); background: color-mix(in srgb, var(--run) 12%, transparent); cursor: pointer; }
+.suite-list button.run1:hover { background: color-mix(in srgb, var(--run) 26%, transparent); }
+.suite-list button.run1 svg { width: 12px; height: 12px; fill: var(--run); }

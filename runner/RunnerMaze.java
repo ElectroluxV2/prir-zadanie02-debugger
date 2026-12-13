@@ -41,10 +41,23 @@ final class RunnerMaze {
 		Collections.shuffle(free, rnd);
 		int n = Math.max(1, Math.min(robots, free.size()));
 		starts.addAll(free.subList(0, n));
+		shuffleIds(rnd);
+	}
 
-		// Identyfikatory są losową permutacją zakresu 0..n-1.
+	/** Gotowa plansza (testy z RunnerScenarios): ściany, wyjście i pozycje startowe robotów. */
+	RunnerMaze(boolean[][] wall, Position exit, List<Position> starts, Random rnd) {
+		this.rows = wall.length;
+		this.cols = wall[0].length;
+		this.wall = wall;
+		this.exit = exit;
+		this.starts.addAll(starts);
+		shuffleIds(rnd);
+	}
+
+	/** Identyfikatory są losową permutacją zakresu 0..n-1. */
+	private void shuffleIds(Random rnd) {
 		List<Integer> pool = new ArrayList<>();
-		for (int id = 0; id < n; id++) pool.add(id);
+		for (int id = 0; id < starts.size(); id++) pool.add(id);
 		Collections.shuffle(pool, rnd);
 		ids.addAll(pool);
 	}

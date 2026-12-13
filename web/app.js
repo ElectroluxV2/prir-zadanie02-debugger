@@ -34,7 +34,7 @@ function recolorRobots() {
   robotsTableFor = null; // tabela robotów ma kolory w kropkach
   rebuildRows();
 }
-const PARAMS = ['seed', 'rows', 'cols', 'robots', 'speed', 'loops', 'timeout'];
+const PARAMS = ['seed', 'rows', 'cols', 'robots', 'speed', 'loops', 'timeout', 'scenario'];
 
 // Wyjaśnienia statystyk: element z data-help="klucz" pokazuje popover (najechanie, fokus, kliknięcie).
 const HELP = {
@@ -60,6 +60,8 @@ const HELP = {
   connecting: ['Połączenie z IDE', 'W IntelliJ IDEA uruchom konfigurację Runner: wybierz Debug albo zwykłe Run zieloną strzałką w prawym górnym rogu. Połączenie pojawi się tutaj.'],
   runIndependently: ['Uruchomienie na serwerze', 'Kliknięcie Uruchom rozpocznie przebieg niezależnie od IntelliJ IDEA — IDE nie musi być uruchomione ani podłączone.'],
   colErrors: ['Błędy robota', 'Naruszenia zasad przypisane temu robotowi do chwili kursora.'],
+  cpu: ['Usypianie wątków (CPU)', 'Najwięcej procesora, jakie przez 2 s zużył jeden wątek rozwiązania, i wszystkie razem. Wątek, który czeka na wynik ruchu albo na wolne pole, powinien spać (wait, join, take) i nie zużywać prawie nic. Ponad 80% rdzenia dla jednego wątku albo ponad 2 rdzenie razem to błąd: aktywne czekanie (pętla, yield, onSpinWait).'],
+  suite: ['A teraz mnie wypierdol', 'Seria spreparowanych testów jeden po drugim (pętle, pusta plansza, tunel, spirala, grzebień, labirynt, pokoje, wąskie gardło, krzyż, wachlarz; po 1, 3 i 50% robotów, aż po roboty na każdym polu). Limit czasu testu to 6 × czas typowego rozwiązania: (2 × wolne pola + roboty) ruchów. Seria staje na pierwszym niezaliczonym teście: wtedy film, a po nim wynik. Liczy się też usypianie wątków: wątek kręcący się w pętli to błąd. Kliknięcie w trakcie przerywa serię.'],
 };
 const stat = (key, html) => `<span class="stat" data-help="${key}" tabindex="0">${html}</span>`;
 
@@ -81,8 +83,15 @@ const S = {
   order: new Map(),  // id robota -> numer toru
   filterRobot: '',
   kinds: new Set(),
-  rows: [],          // wiersze listy: { t, i, el }
-  curRow: null,
+  rows: [],          // wiersze listy (po filtrach): { t, i }; rysowane wirtualnie (renderRows)
+  curIdx: -1,        // indeks wiersza listy przy kursorze
+  futureFrom: 0,     // wiersze od tego indeksu są „z przyszłości” (przygaszone)
+  stick: true,       // lista przewinięta na dół: nowe wiersze przewijają ją dalej
+  bars: new Map(),   // robot -> ruchy na osi czasu [{ a, b, k }] (rosnąco w czasie)
+  trails: new Map(), // robot -> odwiedzone pola po kolei
+  checkpoints: [],   // stany planszy co CHECK_EVERY zdarzeń (stateAt)
+  openReq: new Map(),// robot -> zlecony ruch bez wyniku
+  marks: [],         // błędy, uwagi, wywołania Robots, koniec: znaczniki na osi czasu
   cache: null,       // stan planszy odtworzony do cache.T
   files: new Set(),  // nazwy plików .java projektu (z kompilacji), do linków „otwórz w IDEA”
   external: false,   // przebieg z IntelliJ (java Runner --www), nie proces dev.mjs
@@ -140,7 +149,7 @@ function onEvent(ev) {
       if ($('summary').open) $('summary').close();
       chip('runChip', `${runLabel()} · ${S.external ? 'połączony' : 'start'}`, 'busy');
       return;
-    case 'stopped': S.running = false; updateStop(); if (!S.end) chip('runChip', `${runLabel()} · ${ev.reason === 'przerwany' ? 'przerwany' : 'zatrzymany (' + ev.reason + ')'}`, 'bad'); return;
+    case 'stopped': S.running = false; updateStop(); suiteOnStopped(ev); if (!S.end) chip('runChip', `${runLabel()} · ${ev.reason === 'przerwany' ? 'przerwany' : 'zatrzymany (' + ev.reason + ')'}`, 'bad'); return;
     // przebieg z IDE: brak pulsu runnera ponad 1 s = JVM stoi (breakpoint w debuggerze)
     case 'suspended': if (!S.end) chip('runChip', `${runLabel()} · wstrzymany`, 'warn'); return;
     case 'resumed': if (!S.end) chip('runChip', `${runLabel()} · działa`, 'busy'); return;
@@ -148,6 +157,7 @@ function onEvent(ev) {
       S.running = false;
       updateStop();
       if (!S.end) chip('runChip', ev.external ? `${runLabel()} · zakończony w IDE` : `runner zakończył się bez podsumowania (kod ${ev.code ?? ev.signal})`, 'bad');
+      if (!S.end) suiteOnCrash(ev);
       draw();
       return;
   }
@@ -159,8 +169,29 @@ function onEvent(ev) {
   if (ev.type === 'end') onEnd(ev);
   if (ev.type === 'request' && !S.fromFile && !S.end && !S.runChipLive) { S.runChipLive = true; chip('runChip', `${runLabel()} · działa`, 'busy'); }
   if (S.live) S.cursor = S.tEnd;
+  trackTimeline(ev);
   addRow(ev);
   draw();
+}
+
+// Oś czasu przyrostowo: ruch to pasek od moveRobot do moveDone, liczony raz przy zdarzeniu,
+// a nie przy każdej klatce od początku przebiegu (przy 1500 robotach to setki tysięcy zdarzeń).
+function trackTimeline(ev) {
+  if (ev.type === 'request' && ev.target) S.openReq.set(ev.robot, ev);
+  else if (ev.type === 'response') {
+    const rq = S.openReq.get(ev.robot);
+    S.openReq.delete(ev.robot);
+    const k = ev.result === 'SUCCESS' ? 0 : ev.result === 'EXIT_FOUND' ? 1 : ev.cause === 'robot' ? 2 : 3;
+    barsOf(ev.robot).push({ a: rq ? rq.t : ev.t - 1, b: ev.t, k });
+    if (ev.result === 'SUCCESS') S.trails.get(ev.robot)?.push(ev.pos);
+    else if (ev.result === 'EXIT_FOUND') S.trails.get(ev.robot)?.push(ev.target);
+  } else if (ev.type === 'moveDoneEnd' && ev.ms > 0.5) barsOf(ev.robot).push({ a: ev.t - ev.ms, b: ev.t, k: 4 });
+  else if (ev.type === 'error' || ev.type === 'warn' || ev.type === 'end' || (ev.type === 'call' && ev.method !== 'setListener')) S.marks.push(ev);
+}
+function barsOf(id) {
+  let b = S.bars.get(id);
+  if (!b) S.bars.set(id, (b = []));
+  return b;
 }
 
 // "#3" albo "#3 IDE" (przebieg z IntelliJ, java Runner --www), "#3 IDE debug" pod debuggerem
@@ -188,6 +219,7 @@ function onBuild(b) {
   if (b.files) S.files = new Set(b.files);
   if (b.ok) {
     box.hidden = true;
+    if (b.n !== S.suiteBuild) { S.suiteBuild = b.n; suiteLimits(); } // lista testów (chip obok czaszki)
     const warn = b.output ? ` · ostrzeżenia javac` : '';
     chip('buildChip', `kompilacja #${b.n} OK (${b.ms} ms)${b.solution ? '' : ' · brak rozwiązania'}${warn}`, b.output ? 'warn' : 'ok');
     S.buildWarnings = b.output || '';
@@ -200,15 +232,16 @@ function onBuild(b) {
 }
 
 function reset() {
-  Object.assign(S, { init: null, events: [], tEnd: 0, cursor: 0, live: true, playing: false, end: null, view: null, cache: null, rows: [], curRow: null, runChipLive: false });
-  $('events').textContent = '';
-  lastFutureFrom = 0;
+  Object.assign(S, { init: null, events: [], tEnd: 0, cursor: 0, live: true, playing: false, end: null, view: null, cache: null, rows: [], curIdx: -1, futureFrom: 0, stick: true, bars: new Map(), openReq: new Map(), marks: [], trails: new Map(), checkpoints: [], runChipLive: false });
+  rowsVer++;
   updateButtons();
 }
 
 function onInit(ev) {
   const rows = ev.map.length, cols = ev.map[0].length;
   S.init = { rows, cols, grid: ev.map, exit: ev.exit, robots: ev.robots, params: ev.params };
+  S.initNo = (S.initNo || 0) + 1; // klucz stałej warstwy mapy
+  S.trails = new Map(ev.robots.map((r) => [r.id, [r.pos]])); // ślad robota (stan w chwili T: pierwsze trailN pól)
   S.color.clear(); S.order.clear();
   ev.robots.forEach((r, k) => {
     S.order.set(r.id, k);
@@ -229,6 +262,7 @@ function onEnd(ev) {
   // w chipie tylko wynik; szczegóły w dialogu (kliknięcie albo S)
   const what = ev.ok ? 'OK' : !ev.returned ? 'limit czasu' : ev.errors ? `${ev.errors} ${plural(ev.errors, 'błąd', 'błędy', 'błędów')}` : `wyszło ${ev.exited}/${ev.robots}`;
   chip('runChip', `${runLabel()} · ${what}`, (ev.ok ? 'ok' : 'bad') + ' done');
+  if (suiteOnEnd(ev)) return; // w serii testów wynik pokazuje seria
   openSummary(); // po końcu przebiegu dialog otwiera się sam (Esc zamyka)
 }
 
@@ -244,7 +278,7 @@ function fresh() {
   const { rows, cols, robots } = S.init;
   const st = { T: -Infinity, i: 0, known: new Uint8Array(rows * cols), hits: new Uint16Array(rows * cols), robots: new Map(), errors: 0, warnings: 0, exited: 0, inFlight: 0 };
   for (const r of robots) {
-    st.robots.set(r.id, { id: r.id, pos: r.pos, trail: [r.pos], pending: null, exited: false, moves: 0, errors: 0, inCallback: false, lastErr: -1 });
+    st.robots.set(r.id, { id: r.id, pos: r.pos, trailN: 1, pending: null, exited: false, moves: 0, errors: 0, inCallback: false, lastErr: -1 });
     st.known[r.pos[0] * cols + r.pos[1]] = 1;
   }
   return st;
@@ -263,8 +297,8 @@ function apply(st, ev) {
       r.moves++;
       r.inCallback = true;
       const k = ev.target[0] * cols + ev.target[1];
-      if (ev.result === 'SUCCESS') { r.pos = ev.pos; r.trail.push(ev.pos); st.known[k] = Math.max(st.known[k], 1); }
-      else if (ev.result === 'EXIT_FOUND') { r.exited = true; r.pos = null; r.trail.push(ev.target); st.known[k] = 3; st.exited++; }
+      if (ev.result === 'SUCCESS') { r.pos = ev.pos; r.trailN++; st.known[k] = Math.max(st.known[k], 1); }
+      else if (ev.result === 'EXIT_FOUND') { r.exited = true; r.pos = null; r.trailN++; st.known[k] = 3; st.exited++; }
       else if (ev.cause === 'wall') { st.known[k] = 2; st.hits[k] = ev.hits ?? st.hits[k] + 1; }
       break;
     }
@@ -274,12 +308,27 @@ function apply(st, ev) {
   }
 }
 
+// Stan w chwili T: do przodu przyrostowo, a wstecz od najbliższego punktu kontrolnego (co CHECK_EVERY
+// zdarzeń), a nie od początku przebiegu (przewijanie przy setkach tysięcy zdarzeń było za wolne).
+const CHECK_EVERY = 4000;
+function cloneState(st) {
+  const robots = new Map();
+  for (const [id, r] of st.robots) robots.set(id, { ...r });
+  return { ...st, known: st.known.slice(), hits: st.hits.slice(), robots };
+}
 function stateAt(T) {
   if (!S.init) return null;
   let st = S.cache;
-  if (!st || T < st.T) st = fresh();
   const ev = S.events;
-  while (st.i < ev.length && ev[st.i].t <= T) apply(st, ev[st.i++]);
+  if (!st || T < st.T) {
+    let cp = null;
+    for (let k = S.checkpoints.length - 1; k >= 0; k--) if (S.checkpoints[k].tLast <= T) { cp = S.checkpoints[k]; break; }
+    st = cp ? cloneState(cp.st) : fresh();
+  }
+  while (st.i < ev.length && ev[st.i].t <= T) {
+    apply(st, ev[st.i++]);
+    if (st.i % CHECK_EVERY === 0 && st.i / CHECK_EVERY > S.checkpoints.length) S.checkpoints.push({ tLast: ev[st.i - 1].t, st: cloneState(st) });
+  }
   st.T = T;
   S.cache = st;
   return st;
@@ -332,6 +381,34 @@ function fit(canvas) {
 }
 
 let mapGeom = null;
+let layerCache = { key: '', canvas: null };
+function mapLayer(w, h, cell, ox, oy, alpha) {
+  const dpr = devicePixelRatio || 1;
+  const key = [S.initNo, w, h, dpr, cell, alpha, document.documentElement.dataset.theme].join('|');
+  if (layerCache.key === key) return layerCache.canvas;
+  const cv = layerCache.canvas || document.createElement('canvas');
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const { rows, cols, grid } = S.init;
+  const X = (c) => ox + c * cell, Y = (r) => oy + r * cell;
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = C.wall;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (grid[r][c] === '#') ctx.fillRect(X(c), Y(r), cell, cell);
+  ctx.fillStyle = C.exit;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (grid[r][c] === 'E') ctx.fillRect(X(c), Y(r), cell, cell);
+  ctx.globalAlpha = 1;
+  if (cell >= 8) {
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath();
+    for (let r = 0; r <= rows; r++) { ctx.moveTo(ox, Y(r) + 0.5); ctx.lineTo(ox + cols * cell, Y(r) + 0.5); }
+    for (let c = 0; c <= cols; c++) { ctx.moveTo(X(c) + 0.5, oy); ctx.lineTo(X(c) + 0.5, oy + rows * cell); }
+    ctx.stroke();
+  }
+  layerCache = { key, canvas: cv };
+  return cv;
+}
+
 function drawMap(st) {
   const { ctx, w, h } = fit($('map'));
   ctx.clearRect(0, 0, w, h);
@@ -341,7 +418,7 @@ function drawMap(st) {
     mapGeom = null;
     return;
   }
-  const { rows, cols, grid, exit } = S.init;
+  const { rows, cols, exit } = S.init;
   const cell = Math.max(2, Math.floor(Math.min((w - 16) / cols, (h - 16) / rows)));
   const ox = Math.floor((w - cell * cols) / 2), oy = Math.floor((h - cell * rows) / 2);
   mapGeom = { cell, ox, oy };
@@ -357,23 +434,8 @@ function drawMap(st) {
     ctx.fillStyle = C.seen;
     for (let k = 0; k < rows * cols; k++) if (st.known[k] === 1) ctx.fillRect(X(k % cols), Y((k / cols) | 0), cell, cell);
   }
-  // prawdziwa mapa, półprzezroczysta
-  ctx.globalAlpha = alpha;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const ch = grid[r][c];
-      if (ch === '#') { ctx.fillStyle = C.wall; ctx.fillRect(X(c), Y(r), cell, cell); }
-      else if (ch === 'E') { ctx.fillStyle = C.exit; ctx.fillRect(X(c), Y(r), cell, cell); }
-    }
-  }
-  ctx.globalAlpha = 1;
-  // siatka
-  if (cell >= 8) {
-    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath();
-    for (let r = 0; r <= rows; r++) { ctx.moveTo(ox, Y(r) + 0.5); ctx.lineTo(ox + cols * cell, Y(r) + 0.5); }
-    for (let c = 0; c <= cols; c++) { ctx.moveTo(X(c) + 0.5, oy); ctx.lineTo(X(c) + 0.5, oy + rows * cell); }
-    ctx.stroke();
-  }
+  // prawdziwa mapa (półprzezroczysta) i siatka: stała warstwa, rysowana raz na rozmiar / suwak / motyw
+  ctx.drawImage(mapLayer(w, h, cell, ox, oy, alpha), 0, 0, w, h);
   // odkryte ściany (uderzone) i wyjście
   if (showKnown) {
     for (let k = 0; k < rows * cols; k++) {
@@ -399,28 +461,37 @@ function drawMap(st) {
 
   // ślady
   if ($('showTrails').checked) {
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.globalAlpha = 0.45; ctx.lineWidth = Math.max(1.5, cell * 0.14);
+    // przy wielu robotach tylko ostatnie kroki (wybrany robot zawsze cały)
+    const many = st.robots.size > 40;
     for (const r of st.robots.values()) {
-      if (r.trail.length < 2) continue;
-      ctx.strokeStyle = S.color.get(r.id); ctx.globalAlpha = 0.45; ctx.lineWidth = Math.max(1.5, cell * 0.14);
+      const tr = S.trails.get(r.id), n = r.trailN; // pierwsze trailN pól wspólnego śladu = stan w chwili kursora
+      if (n < 2) continue;
+      const from = many && !(S.filterRobot && +S.filterRobot === r.id) ? Math.max(0, n - 10) : 0;
+      ctx.strokeStyle = S.color.get(r.id);
       ctx.beginPath();
       const off = ((S.order.get(r.id) % 5) - 2) * cell * 0.06; // lekko rozsunięte ślady
-      r.trail.forEach((p, j) => { const [x, y] = center(p); j ? ctx.lineTo(x + off, y + off) : ctx.moveTo(x + off, y + off); });
+      for (let j = from; j < n; j++) {
+        const x = X(tr[j][1]) + cell / 2 + off, y = Y(tr[j][0]) + cell / 2 + off;
+        j > from ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
   }
 
   // zlecone ruchy (czekają na moveDone)
+  ctx.lineWidth = Math.max(1.5, cell * 0.1);
   for (const r of st.robots.values()) {
     if (!r.pending || !r.pos) continue;
     const [x, y] = center(r.pos), [tx, ty] = center(r.pending.target);
-    ctx.strokeStyle = S.color.get(r.id); ctx.lineWidth = Math.max(1.5, cell * 0.1); ctx.setLineDash([cell * 0.18, cell * 0.12]);
+    ctx.strokeStyle = S.color.get(r.id); ctx.setLineDash([cell * 0.18, cell * 0.12]);
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
     arrowHead(ctx, x, y, tx, ty, cell * 0.28);
   }
 
   // roboty
+  if (cell >= 22) { ctx.font = `600 ${Math.floor(cell * 0.3)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; }
   for (const r of st.robots.values()) {
     if (!r.pos) continue;
     const [x, y] = center(r.pos);
@@ -432,10 +503,7 @@ function drawMap(st) {
     if (S.filterRobot && +S.filterRobot === r.id) {
       ctx.beginPath(); ctx.arc(x, y, rad + cell * 0.12, 0, Math.PI * 2); ctx.strokeStyle = C.ring; ctx.lineWidth = 1.5; ctx.stroke();
     }
-    if (cell >= 22) {
-      ctx.fillStyle = C.onColor; ctx.font = `600 ${Math.floor(cell * 0.3)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(String(r.id), x, y + 1);
-    }
+    if (cell >= 22) { ctx.fillStyle = C.onColor; ctx.fillText(String(r.id), x, y + 1); }
   }
 }
 
@@ -488,49 +556,59 @@ function drawTimeline() {
   }
   ctx.textAlign = 'right'; ctx.fillStyle = C.label;
   ctx.fillText('Robots', TL.left - 6, TL.axis + TL.global / 2);
-  robots.forEach((r) => {
+  // tylko tory, które mieszczą się na wysokości osi (przy setkach robotów reszta i tak jest poza nią)
+  const lanesVisible = Math.min(robots.length, Math.ceil((h - TL.axis - TL.global) / lane));
+  for (let k = 0; k < lanesVisible; k++) {
+    const r = robots[k];
     const y = laneY(r.id);
     if (S.order.get(r.id) % 2 === 0) { ctx.fillStyle = C.stripe; ctx.fillRect(0, y, w, lane); }
     if (S.filterRobot && +S.filterRobot === r.id) { ctx.fillStyle = C.laneSel; ctx.fillRect(0, y, w, lane); }
     ctx.fillStyle = S.color.get(r.id); ctx.textAlign = 'right';
     if (lane >= 9) ctx.fillText(String(r.id), TL.left - 6, y + lane / 2);
-  });
+  }
 
-  // ruchy: od moveRobot do moveDone
-  const open = new Map();
+  // ruchy: od moveRobot do moveDone; paski robota są rosnąco w czasie, więc szukamy binarnie
+  // pierwszego widocznego i kończymy na pierwszym za prawym brzegiem
   const barH = Math.max(3, lane * 0.6);
-  const bar = (id, a, b, color) => {
-    const xa = x(a), xb = Math.max(x(b), xa + 1.5);
-    if (xb < TL.left || xa > w) return;
-    ctx.fillStyle = color;
-    ctx.fillRect(Math.max(xa, TL.left), laneY(id) + (lane - barH) / 2, xb - Math.max(xa, TL.left), barH);
-  };
-  for (const ev of S.events) {
-    if (ev.type === 'request' && ev.target) open.set(ev.robot, ev);
-    else if (ev.type === 'response') {
-      const rq = open.get(ev.robot);
-      open.delete(ev.robot);
-      const col = ev.result === 'SUCCESS' ? C.ok : ev.result === 'EXIT_FOUND' ? C.exitc : ev.cause === 'robot' ? C.err : C.fail;
-      bar(ev.robot, rq ? rq.t : ev.t - 1, ev.t, col);
-    } else if (ev.type === 'moveDoneEnd' && ev.ms > 0.5) {
-      ctx.fillStyle = C.mdone;
-      const y = laneY(ev.robot) + lane / 2;
-      ctx.fillRect(x(ev.t - ev.ms), y - 0.5, Math.max(1, x(ev.t) - x(ev.t - ev.ms)), 1);
+  const cols = [C.ok, C.exitc, C.err, C.fail];
+  const xl = (t) => Math.max(x(t), TL.left);
+  for (let k = 0; k < lanesVisible; k++) {
+    const id = robots[k].id;
+    const list = S.bars.get(id);
+    const y = laneY(id);
+    if (list) {
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].b < t0) lo = m + 1; else hi = m; }
+      let lastCol = -1, lastPx = -1;
+      for (let j = lo; j < list.length; j++) {
+        const bar = list[j];
+        if (bar.a > t1) break;
+        const xa = xl(bar.a), xb = Math.max(x(bar.b), xa + 1.5);
+        if (bar.k === 4) { ctx.fillStyle = C.mdone; ctx.fillRect(xa, y + lane / 2 - 0.5, Math.max(1, xb - xa), 1); lastCol = -1; continue; }
+        if (bar.k === lastCol && xb <= lastPx) continue; // ten sam piksel co poprzedni pasek
+        if (bar.k !== lastCol) { ctx.fillStyle = cols[bar.k]; lastCol = bar.k; }
+        ctx.fillRect(xa, y + (lane - barH) / 2, xb - xa, barH);
+        lastPx = Math.floor(xb);
+      }
+    }
+    const rq = S.openReq.get(id);
+    if (rq) {
+      const xa = xl(rq.t), xb = Math.max(x(S.end ? S.end.t : S.tEnd), xa + 1.5);
+      if (xa <= w) { ctx.fillStyle = C.pending; ctx.fillRect(xa, y + (lane - barH) / 2, xb - xa, barH); }
     }
   }
-  for (const rq of open.values()) bar(rq.robot, rq.t, S.end ? S.end.t : S.tEnd, C.pending);
 
   // błędy, uwagi, wywołania Robots
-  for (const ev of S.events) {
+  for (const ev of S.marks) {
     if (ev.t < t0 || ev.t > t1) continue;
     const xx = x(ev.t);
     if (ev.type === 'error' || ev.type === 'warn') {
       const y = ev.robot != null && S.order.has(ev.robot) ? laneY(ev.robot) : TL.axis;
       const hh = ev.robot != null && S.order.has(ev.robot) ? lane : TL.global;
       ctx.fillStyle = ev.type === 'error' ? C.err : C.warn;
-      ctx.fillRect(xx - 1, y, 2, hh);
+      if (y < h) ctx.fillRect(xx - 1, y, 2, hh);
       if (ev.robot != null) { ctx.beginPath(); ctx.moveTo(xx - 4, TL.axis); ctx.lineTo(xx + 4, TL.axis); ctx.lineTo(xx, TL.axis + 6); ctx.fill(); }
-    } else if (ev.type === 'call' && ev.method !== 'setListener') {
+    } else if (ev.type === 'call') {
       ctx.fillStyle = C.call; ctx.fillRect(xx - 1, TL.axis + 3, 2, TL.global - 6);
     } else if (ev.type === 'end') {
       ctx.fillStyle = ev.ok ? C.ok : C.err; ctx.fillRect(xx - 1.5, TL.axis, 3, h - TL.axis);
@@ -563,10 +641,15 @@ function drawRobots(st) {
     robotsTableFor = S.init;
     box.innerHTML = '<table><colgroup><col style="width:20%"><col style="width:44%"><col style="width:18%"><col style="width:18%"></colgroup><tr><th>' + stat('colRobot', 'robot') + '</th><th>' + stat('colState', 'stan') + '</th><th>' + stat('colMoves', 'ruchy') + '</th><th>' + stat('colErrors', 'błędy') + '</th></tr>' + S.init.robots.map((r) =>
       `<tr class="r" data-id="${r.id}"><td><span class="dot" style="background:${S.color.get(r.id)}"></span>${r.id}</td><td></td><td></td><td></td></tr>`).join('') + '</table>';
+    S.robotRows = null;
   }
-  let ri = 0;
-  for (const tr of box.querySelectorAll('tr.r')) {
-    tr.classList.toggle('kbd', ri++ === S.robotSel);
+  // aktualizujemy tylko widoczne wiersze (przy 1500 robotach cała tabela co klatkę była za droga)
+  const trs = S.robotRows ||= [...box.querySelectorAll('tr.r')];
+  const rh = trs[0]?.offsetHeight || 22;
+  const lo = Math.max(0, Math.floor(box.scrollTop / rh) - 3), hi = Math.min(trs.length, Math.ceil((box.scrollTop + box.clientHeight) / rh) + 3);
+  for (let ri = lo; ri < hi; ri++) {
+    const tr = trs[ri];
+    tr.classList.toggle('kbd', ri === S.robotSel);
     const x = st.robots.get(+tr.dataset.id);
     const state = x.exited ? 'wyszedł' : x.pending ? `ruch ${ARROW[x.pending.dir]} z ${x.pos[0]},${x.pos[1]}` : x.inCallback ? `moveDone (${x.pos[0]},${x.pos[1]})` : `stoi ${x.pos[0]},${x.pos[1]}`;
     const [, c1, c2, c3] = tr.children;
@@ -600,10 +683,10 @@ function describe(ev) {
     case 'log': return `[${ev.stream}${ev.thread ? ' ' + esc(ev.thread) : ''}] ${srcLinks(esc(ev.text))}`;
     case 'init': {
       const p = ev.params;
-      return `plansza ${stat('size', `${p.rows}×${p.cols}`)}, ${p.robots} robotów, wyjście ${pos(ev.exit)}, seed ${esc(p.seed)}, ${stat('delay', `ruch ${p.minDelay.toFixed(0)}–${p.maxDelay.toFixed(0)} ms`)} · Java ${esc(ev.java)}`;
+      return `${p.scenario ? `test <b>${esc(p.scenarioLabel)}</b> (limit ${p.timeout.toFixed(1)} s) · ` : ''}plansza ${stat('size', `${p.rows}×${p.cols}`)}, ${p.robots} robotów, wyjście ${pos(ev.exit)}, seed ${esc(p.seed)}, ${stat('delay', `ruch ${p.minDelay.toFixed(0)}–${p.maxDelay.toFixed(0)} ms`)} · Java ${esc(ev.java)}`;
     }
     case 'end':
-      return `koniec: ${ev.ok ? 'OK' : 'NIE'} · ${stat('endExited', `wyszło ${ev.exited}/${ev.robots}`)} · ${stat('endMoves', `ruchów ${ev.moves}`)} · ${stat('maxInFlight', `max jednocześnie w ruchu ${ev.maxInFlight}`)} · ${stat('endErrors', `błędy ${ev.errors}`)} · ${stat('endWarnings', `uwagi ${ev.warnings}`)}`;
+      return `koniec: ${ev.ok ? 'OK' : 'NIE'} · ${stat('endExited', `wyszło ${ev.exited}/${ev.robots}`)} · ${stat('endMoves', `ruchów ${ev.moves}`)} · ${stat('maxInFlight', `max jednocześnie w ruchu ${ev.maxInFlight}`)} · ${stat('endErrors', `błędy ${ev.errors}`)} · ${stat('endWarnings', `uwagi ${ev.warnings}`)}${ev.cpu ? ` · ${stat('cpu', `CPU: wątek do ${ev.cpu.maxThreadPct}%, razem do ${ev.cpu.maxTotalCores} rdzenia`)}` : ''}`;
     default: return esc(JSON.stringify(ev));
   }
 }
@@ -618,18 +701,53 @@ function visible(ev) {
 }
 
 function addRow(ev) {
-  if (!visible(ev)) return;
+  if (visible(ev)) S.rows.push({ t: ev.t, i: ev.i });
+}
+
+// Lista zdarzeń jest wirtualna: wiersze mają stałą wysokość, a w DOM są tylko te widoczne
+// (+ zapas). Przy setkach tysięcy zdarzeń element na każde zdarzenie zamrażał stronę.
+const ROW_H = 20;
+let rowsVer = 0, rowsKey = '', rowsQueued = false;
+function scheduleRows() {
+  if (rowsQueued) return;
+  rowsQueued = true;
+  requestAnimationFrame(() => { rowsQueued = false; renderRows(); });
+}
+function renderRows() {
+  const box = $('events'), sp = $('evSpacer'), win = $('evWin');
+  const n = S.rows.length;
+  const total = n * ROW_H;
+  if (sp.style.height !== total + 'px') sp.style.height = total + 'px';
+  if (S.stick && (S.live || S.fromFile)) box.scrollTop = total;
+  const top = box.scrollTop;
+  const first = Math.max(0, Math.floor(top / ROW_H) - 8);
+  const last = Math.min(n, Math.ceil((top + box.clientHeight) / ROW_H) + 8);
+  const key = `${rowsVer}|${first}|${last}|${S.curIdx}|${Math.min(S.futureFrom, last)}|${Math.max(S.futureFrom, first)}`;
+  if (key === rowsKey) return;
+  rowsKey = key;
+  let html = '';
+  for (let j = first; j < last; j++) {
+    const ev = S.events[S.rows[j].i];
+    const who = ev.robot != null ? `<span style="color:${S.color.get(ev.robot) ?? 'inherit'}">${ev.robot}</span>${ev.move ? `<span class="muted"> #${ev.move}</span>` : ''}` : '';
+    html += `<div class="ev k-${ev.type}${j === S.curIdx ? ' cur' : ''}${j >= S.futureFrom ? ' future' : ''}" data-r="${j}"><span class="t">${ev.t.toFixed(2)}</span><span class="who">${who}</span><span class="msg">${describe(ev)}</span></div>`;
+  }
+  win.style.transform = `translateY(${first * ROW_H}px)`;
+  win.innerHTML = html;
+  // ucięty opis (np. stos wywołań w kilku liniach): cały w podpowiedzi
+  for (const m of win.querySelectorAll('.msg')) if (m.scrollWidth > m.clientWidth || m.textContent.includes('\n')) m.title = m.textContent;
+}
+function rowIntoView(j) {
   const box = $('events');
-  const stick = !S.bulk && box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
-  const el = document.createElement('div');
-  el.className = `ev k-${ev.type}${!S.live && ev.t > S.cursor ? ' future' : ''}`;
-  el.dataset.i = ev.i;
-  el.dataset.r = S.rows.length;
-  const who = ev.robot != null ? `<span style="color:${S.color.get(ev.robot) ?? 'inherit'}">${ev.robot}</span>${ev.move ? `<span class="muted"> #${ev.move}</span>` : ''}` : '';
-  el.innerHTML = `<span class="t">${ev.t.toFixed(2)}</span><span class="who">${who}</span><span class="msg">${describe(ev)}</span>`;
-  box.appendChild(el);
-  S.rows.push({ t: ev.t, i: ev.i, el });
-  if (S.live && stick) box.scrollTop = box.scrollHeight;
+  if (j < 0) return;
+  if (j * ROW_H < box.scrollTop) box.scrollTop = j * ROW_H;
+  else if ((j + 1) * ROW_H > box.scrollTop + box.clientHeight) box.scrollTop = (j + 1) * ROW_H - box.clientHeight;
+  S.stick = false;
+}
+function rowsToBottom() {
+  S.stick = true;
+  rowsKey = '';
+  renderRows();
+  $('events').scrollTop = S.rows.length * ROW_H;
 }
 
 // ---------- zapis przebiegu do pliku (File System Access API) ----------
@@ -801,7 +919,7 @@ async function loadRunFile(file) {
   S.live = false;
   S.cursor = S.tEnd;
   updateButtons();
-  $('events').scrollTop = $('events').scrollHeight;
+  rowsToBottom();
   draw();
   toast(`Odtwarzam <b>${esc(file.name)}</b> (${lines.length} zdarzeń). Wróć do serwera: przycisk w nagłówku.`);
 }
@@ -831,16 +949,12 @@ function backToServer() {
 }
 
 function rebuildRows() {
-  $('events').textContent = '';
   S.rows = [];
-  S.curRow = null;
+  S.curIdx = -1;
   S.selRow = -1;
-  lastFutureFrom = 0;
-  const live = S.live;
-  S.live = false;
+  rowsVer++;
   for (const ev of S.events) addRow(ev);
-  S.live = live;
-  if (live) $('events').scrollTop = $('events').scrollHeight;
+  if (S.live) rowsToBottom();
   draw();
 }
 
@@ -853,26 +967,18 @@ function rowIndexAt(T) {
   return ans;
 }
 
-let lastFutureFrom = -1;
 function markCurrentRow() {
   let k = rowIndexAt(S.cursor);
   // przy kilku wierszach z tym samym czasem trzymamy ten wybrany (klawiatura, kliknięcie)
   if (S.selRow >= 0 && S.rows[S.selRow]?.t === S.cursor) k = S.selRow;
   else S.selRow = -1;
-  const row = k >= 0 ? S.rows[k] : null;
-  if (S.curRow !== row) {
-    S.curRow?.el.classList.remove('cur');
-    row?.el.classList.add('cur');
-    S.curRow = row;
-    if (row && !S.live) row.el.scrollIntoView({ block: 'nearest' });
+  if (S.curIdx !== k) {
+    S.curIdx = k;
+    if (k >= 0 && !S.live) rowIntoView(k);
   }
   // wiersze "z przyszłości" (po kursorze) przygaszone
-  const from = S.live ? S.rows.length : k + 1;
-  if (from !== lastFutureFrom) {
-    const lo = Math.max(0, Math.min(from, lastFutureFrom)), hi = Math.min(S.rows.length, Math.max(from, lastFutureFrom));
-    for (let j = lo; j < hi; j++) S.rows[j].el.classList.toggle('future', j >= from);
-    lastFutureFrom = from;
-  }
+  S.futureFrom = S.live ? S.rows.length : k + 1;
+  renderRows();
 }
 
 // ---------- sterowanie czasem ----------
@@ -887,7 +993,7 @@ function setCursor(t, keepLive = false) {
 function goLive() {
   S.live = true; S.playing = false; S.cursor = S.tEnd;
   updateButtons();
-  $('events').scrollTop = $('events').scrollHeight;
+  rowsToBottom();
   draw();
 }
 
@@ -940,6 +1046,13 @@ function setupUi() {
     $('robotFilter').value = S.filterRobot;
     rebuildRows();
   });
+  $('events').innerHTML = '<div id="evSpacer"></div><div id="evWin"></div>';
+  $('events').addEventListener('scroll', () => {
+    const box = $('events');
+    S.stick = box.scrollTop + box.clientHeight >= box.scrollHeight - ROW_H * 2;
+    scheduleRows();
+  }, { passive: true });
+  $('robotsList').addEventListener('scroll', draw, { passive: true });
   $('events').addEventListener('click', (e) => {
     const row = e.target.closest('.ev');
     if (row) selectRow(+row.dataset.r);
@@ -1114,7 +1227,7 @@ function selectRow(i) {
   i = Math.max(0, Math.min(S.rows.length - 1, i));
   S.selRow = i;
   setCursor(S.rows[i].t);
-  S.rows[i].el.scrollIntoView({ block: 'nearest' });
+  rowIntoView(i);
 }
 
 function keepCursorInView() {
@@ -1200,7 +1313,7 @@ const KEY = {
     return true;
   },
   events(e) {
-    const cur = S.selRow >= 0 ? S.selRow : S.rows.indexOf(S.curRow);
+    const cur = S.selRow >= 0 ? S.selRow : S.curIdx;
     switch (e.key) {
       case 'ArrowUp': selectRow(cur < 0 ? S.rows.length - 1 : cur - 1); return true;
       case 'ArrowDown': selectRow(cur + 1); return true;
@@ -1405,6 +1518,243 @@ function setupSummary() {
   });
 }
 
+
+// ---------- seria testów „A teraz mnie wypierdol” ----------
+// Testy (runner/RunnerScenarios.java) idą po kolei, każdy jako zwykły przebieg z parametrem scenario;
+// pierwszy niezaliczony kończy serię filmem (web/meme.mp4) i dialogiem z wynikiem.
+
+const SUITE = { active: false, single: false, tests: [], i: 0, results: [], failed: null };
+// results[k]: wynik k-tego testu z listy ({ test, end }); failed: niezaliczony test, na którym stanęła seria
+
+const doneCount = () => SUITE.results.filter(Boolean).length;
+
+async function fetchSuite() {
+  const r = await fetch('/api/suite');
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j.tests;
+}
+
+// lista testów i suma limitów (popover czaszki, chip z listą); po każdej kompilacji od nowa
+async function suiteLimits() {
+  try {
+    const tests = await fetchSuite();
+    SUITE.maxS = tests.reduce((a, t) => a + t.timeout, 0);
+    SUITE.count = tests.length;
+    if (!SUITE.active) {
+      // nowa lista (np. zmienione mapy albo limity): stare wyniki zostają tylko przy tych samych testach
+      const same = tests.length === SUITE.tests.length && tests.every((t, k) => t.id === SUITE.tests[k].id && t.timeout === SUITE.tests[k].timeout);
+      if (!same) Object.assign(SUITE, { results: [], failed: null });
+      SUITE.tests = tests;
+      updateSuiteUi();
+    }
+  } catch { /* bez serwera: popover bez czasu */ }
+}
+
+async function toggleSuite() {
+  if (SUITE.active) { stopSuite(); return; }
+  try { SUITE.tests = await fetchSuite(); }
+  catch (e) { toast(`Nie da się pobrać listy testów: ${esc(e.message)}`, true); return; }
+  Object.assign(SUITE, { active: true, single: false, i: 0, results: [], failed: null });
+  if ($('suiteDlg').open) $('suiteDlg').close();
+  $('memeVideo').load(); // film gotowy na moment porażki
+  runSuiteTest();
+}
+
+// jeden test z listy (przycisk ▶ w wierszu): bez kolejnych testów, ale z filmem, gdy padnie
+function runSingleTest(k) {
+  if (SUITE.active) stopSuite(true);
+  Object.assign(SUITE, { active: true, single: true, i: k, failed: null });
+  SUITE.results[k] = undefined;
+  if ($('suiteDlg').open) $('suiteDlg').close();
+  $('memeVideo').load();
+  runSuiteTest();
+}
+
+function runSuiteTest() {
+  const t = SUITE.tests[SUITE.i];
+  const q = new URLSearchParams({ seed: 'test-' + t.id.replace('/', '-'), scenario: t.id });
+  history.pushState(null, '', '?' + q);
+  readUrl();
+  S.fromFile = null;
+  $('backLive').hidden = true;
+  updateSuiteUi();
+  connect(true);
+}
+
+function stopSuite(quiet = false) {
+  SUITE.active = false;
+  updateSuiteUi();
+  if (S.running && S.session != null) fetch(`/api/stop?session=${encodeURIComponent(S.session)}`, { method: 'POST' }).catch(() => {});
+  if (!quiet) toast(SUITE.single ? 'Test przerwany' : `Seria przerwana po ${doneCount()} z ${SUITE.tests.length} testów`);
+}
+
+function currentSuiteTest(ev) {
+  const t = SUITE.active && SUITE.tests[SUITE.i];
+  return t && S.init?.params.scenario === t.id ? t : null;
+}
+
+// true: koniec przebiegu obsłużyła seria (bez zwykłego podsumowania)
+function suiteOnEnd(ev) {
+  const t = currentSuiteTest(ev);
+  if (!t) return false;
+  SUITE.results[SUITE.i] = { test: t, end: ev };
+  if (!ev.ok) { suiteFailed(t, ev); return true; }
+  if (SUITE.single || SUITE.i + 1 >= SUITE.tests.length) { SUITE.active = false; updateSuiteUi(); openSuiteDialog(); return true; }
+  SUITE.i++;
+  updateSuiteUi();
+  setTimeout(() => { if (SUITE.active) runSuiteTest(); }, 250);
+  return true;
+}
+
+// runner padł bez zdarzenia "end" (wyjątek w JVM, zabity proces)
+function suiteOnCrash(ev) {
+  const t = currentSuiteTest(ev);
+  if (!t) return;
+  const end = { ok: false, returned: false, ms: 0, exited: 0, robots: S.init?.robots.length ?? 0, errors: 1, warnings: 0, crash: `runner zakończył się bez podsumowania (kod ${ev.code ?? ev.signal})` };
+  SUITE.results[SUITE.i] = { test: t, end };
+  suiteFailed(t, end);
+}
+
+function suiteOnStopped(ev) {
+  // przerwany ręcznie (kwadrat Uruchom/Przerwij) albo karta zamknięta: seria też staje; kompilacja uruchomi test od nowa
+  if (SUITE.active && ev.reason === 'przerwany') { SUITE.active = false; updateSuiteUi(); }
+}
+
+function suiteFailed(t, end) {
+  SUITE.active = false;
+  SUITE.failed = { test: t, end, k: SUITE.i };
+  updateSuiteUi();
+  playMeme(() => openSuiteDialog());
+}
+
+function playMeme(then) {
+  const box = $('meme'), v = $('memeVideo');
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    v.pause();
+    box.hidden = true;
+    removeEventListener('keydown', onKey, true);
+    then();
+  };
+  const onKey = (e) => { if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(); } };
+  box.hidden = false;
+  box.onclick = finish;
+  v.onended = finish;
+  v.onerror = finish;
+  addEventListener('keydown', onKey, true);
+  v.currentTime = 0;
+  v.muted = false;
+  v.play().catch(() => { v.muted = true; v.play().catch(finish); }); // bez dźwięku, gdy przeglądarka nie pozwala
+}
+
+function updateSuiteUi() {
+  const b = $('suite'), c = $('suiteChip');
+  b.classList.toggle('running', SUITE.active);
+  b.setAttribute('aria-label', SUITE.active ? (SUITE.single ? 'Przerwij test' : 'Przerwij serię testów') : 'A teraz mnie wypierdol');
+  const n = SUITE.tests.length;
+  if (!n) { c.hidden = true; return; }
+  c.hidden = false;
+  const done = doneCount();
+  if (SUITE.active) {
+    const t = SUITE.tests[SUITE.i];
+    c.className = 'chip run busy';
+    c.textContent = SUITE.single ? `test ${SUITE.i + 1}: ${t.label}` : `test ${SUITE.i + 1}/${n} · ${t.label}`;
+  } else if (SUITE.failed) {
+    c.className = 'chip run bad done';
+    c.textContent = `padł test ${SUITE.failed.k + 1}/${n}`;
+  } else if (done === n) {
+    c.className = 'chip run ok done';
+    c.textContent = `testy: ${n}/${n} OK`;
+  } else if (done) {
+    c.className = 'chip run';
+    c.textContent = `testy: ${done}/${n} OK`;
+  } else {
+    c.className = 'chip run';
+    c.textContent = `testy (${n})`;
+  }
+  c.title = 'Lista testów: wyniki, a ▶ w wierszu uruchamia jeden test';
+}
+
+function fmtS(ms) { return ms >= 10000 ? `${(ms / 1000).toFixed(0)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`; }
+
+async function openSuiteDialog() {
+  if (!SUITE.tests.length) {
+    try { SUITE.tests = await fetchSuite(); } catch (e) { toast(`Nie da się pobrać listy testów: ${esc(e.message)}`, true); return; }
+  }
+  const dlg = $('suiteDlg');
+  const n = SUITE.tests.length;
+  const f = SUITE.failed;
+  const done = doneCount();
+  const passed = SUITE.results.filter((r) => r?.end.ok).length;
+  let head, body = '';
+  if (f) {
+    const { test: t, end } = f;
+    const why = [];
+    if (end.crash) why.push(end.crash);
+    if (!end.crash && !end.returned) why.push(`moveRobotsToExit nie zakończyła się w limicie ${fmtS(t.timeout * 1000)} (6 × typowe rozwiązanie: ${fmtS(t.typicalMs)}).`);
+    if (!end.crash && end.exited < end.robots) why.push(`Wyszło ${end.exited} z ${end.robots} robotów.`);
+    // limit czasu i roboty, które nie wyszły, są już opisane wyżej
+    const errs = (S.init?.params.scenario === t.id ? summaryData().errors : [])
+      .filter((g) => !/limit runnera|przed limitem czasu/.test(g.msg));
+    for (const g of errs.slice(0, 6)) why.push(`${g.n}× ${g.msg}`);
+    if (errs.length > 6) why.push(`… i ${errs.length - 6} innych rodzajów błędów (Podsumowanie przebiegu).`);
+    head = `<h2>Padł test ${f.k + 1}/${n}: ${esc(t.label)}</h2><span class="badge bad">niezaliczony</span>`;
+    body += `<p class="suite-about">${esc(t.about)}</p>
+      <div class="suite-fail"><b>Dlaczego</b><ul>${why.map((w) => `<li>${srcLinks(esc(w))}</li>`).join('')}</ul></div>
+      <div class="sum-cards">
+        <div class="sum-card"><div class="v bad">${end.exited}/${end.robots}</div><div class="l">Wyszło</div></div>
+        <div class="sum-card"><div class="v">${end.returned ? fmtS(end.ms) : '—'}</div><div class="l">Czas</div><div class="d">limit ${fmtS(t.timeout * 1000)}, typowo ${fmtS(t.typicalMs)}</div></div>
+        <div class="sum-card"><div class="v ${end.errors ? 'bad' : 'ok'}">${end.errors}</div><div class="l">Błędy</div></div>
+        <div class="sum-card"><div class="v">${end.cpu ? end.cpu.maxThreadPct + '%' : '—'}</div><div class="l">Najwięcej CPU jednego wątku</div><div class="d">przez 2 s; ponad 80% to aktywne czekanie</div></div>
+      </div>`;
+  } else if (SUITE.single && done) {
+    const k = SUITE.i, t = SUITE.tests[k];
+    head = `<h2>Test ${k + 1}/${n}: ${esc(t.label)}</h2><span class="badge ok">zaliczony</span>`;
+  } else {
+    head = done === n && passed === n ? `<h2>Przeżyło: ${n}/${n} testów</h2><span class="badge ok">zaliczone</span>` : `<h2>Testy: ${passed}/${n} zaliczonych</h2>`;
+  }
+  const rows = SUITE.tests.map((t, k) => {
+    const r = SUITE.results[k];
+    const res = !r ? '<span class="muted">–</span>' : r.end.ok ? '<span class="ok">OK</span>' : '<span class="bad">padł</span>';
+    const ms = r?.end.returned ? r.end.ms : null;
+    const cur = (f && f.k === k) || (SUITE.single && SUITE.i === k && r);
+    return `<tr class="${cur ? 'cur' : ''}"><td><button type="button" class="run1" data-run="${k}" title="Uruchom tylko ten test" aria-label="Uruchom test ${k + 1}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.8v10.4a.6.6 0 0 0 .9.5l8.3-5.2a.6.6 0 0 0 0-1L5.4 2.3a.6.6 0 0 0-.9.5z"/></svg></button></td><td>${k + 1}</td><td title="${esc(t.about)}">${esc(t.map)}</td><td>${esc(t.variant)}</td><td>${res}</td><td class="num">${ms != null ? fmtS(ms) : '–'}</td><td class="num">${fmtS(t.typicalMs)}</td><td class="num">${ms != null ? (ms / t.typicalMs).toFixed(1) + '×' : '–'}</td><td class="num">${fmtS(t.timeout * 1000)}</td><td class="num">${r?.end.cpu ? r.end.cpu.maxThreadPct + '%' : '–'}</td></tr>`;
+  }).join('');
+  body += `<div><h3>Testy (${passed} zaliczonych; ▶ uruchamia jeden test)</h3><table class="suite-list"><tr><th></th><th>#</th><th>mapa</th><th>roboty</th><th>wynik</th><th class="num">czas</th><th class="num">typowo</th><th class="num">× typowo</th><th class="num">limit</th><th class="num">CPU wątku</th></tr>${rows}</table>
+    <p class="muted small">Typowo: (2 × wolne pola + roboty) ruchów, bo robot, który nie zna mapy, w najgorszym razie obchodzi ją tam i z powrotem, a wyjście przyjmuje jednego robota na ruch; ruch trwa średnio ${SUITE.tests[0] ? (140 / SUITE.tests[0].speed).toFixed(0) : 7} ms. Limit: 6 × typowo, najmniej 5 s (prowadzący: limit kilkukrotnie dłuższy niż typowe rozwiązanie).</p></div>`;
+  const btns = (f ? '<button type="button" data-sum>Podsumowanie przebiegu</button><button type="button" data-again>Ten test jeszcze raz</button>'
+    + (SUITE.single ? '' : '<button type="button" data-continue>Seria dalej od tego testu</button>') : '')
+    + '<button type="button" data-restart>Cała seria od nowa</button>';
+  dlg.innerHTML = `<div class="sum-head">${head}<button type="button" class="close" data-close>Zamknij</button></div>
+    <div class="sum-body">${body}<div class="sum-foot">${btns}<button type="button" data-close>Zamknij</button></div></div>`;
+  if (!dlg.open) dlg.showModal();
+}
+
+function setupSuite() {
+  $('suite').addEventListener('click', toggleSuite);
+  $('suiteChip').addEventListener('click', openSuiteDialog);
+  const dlg = $('suiteDlg');
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg || e.target.closest('[data-close]')) { dlg.close(); return; }
+    const one = e.target.closest('[data-run]');
+    if (one) { runSingleTest(+one.dataset.run); return; }
+    if (e.target.closest('[data-sum]')) { dlg.close(); openSummary(); return; }
+    if (e.target.closest('[data-again]')) { runSingleTest(SUITE.failed.k); return; }
+    if (e.target.closest('[data-continue]')) {
+      const k = SUITE.failed.k;
+      dlg.close();
+      Object.assign(SUITE, { active: true, single: false, i: k, failed: null });
+      SUITE.results[k] = undefined;
+      runSuiteTest();
+      return;
+    }
+    if (e.target.closest('[data-restart]')) { dlg.close(); toggleSuite(); }
+  });
+}
+
 // ---------- popover z wyjaśnieniem statystyk ----------
 
 function setupHelp() {
@@ -1416,6 +1766,10 @@ function setupHelp() {
     let html = `<div class="h">${esc(title)}</div>${esc(text)}`;
     if (key === 'build' && S.buildWarnings) html += `<pre>${esc(S.buildWarnings)}</pre>`;
     if (key === 'save' || key === 'runs') html += `<div class="muted">folder: <code>${esc(RUNS_PATH.value)}</code></div>`;
+    if (key === 'suite') {
+      html += `<div class="muted">${SUITE.maxS ? `Cała seria trwa najwyżej ok. ${Math.ceil(SUITE.maxS / 60)} min (${SUITE.count} testów, suma limitów), zwykle krócej.` : 'Czas serii: liczę…'}</div>`;
+      if (!SUITE.maxS) suiteLimits().then(() => { if (anchor === el) show(el); });
+    }
     pop.innerHTML = html;
     pop.classList.toggle('danger', key === 'runIndependently');
     pop.hidden = false;
@@ -1471,6 +1825,7 @@ document.addEventListener('click', (e) => {
 setupKeyboard();
 setupSummary();
 setupFiles();
+setupSuite();
 darkQuery.addEventListener('change', applyTheme);
 applyTheme();
 updateStop();

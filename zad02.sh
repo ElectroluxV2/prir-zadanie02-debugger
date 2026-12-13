@@ -10,6 +10,8 @@
 #   ./zad02.sh check        sprawdza rozwiązanie jak na teście prowadzącego:
 #                           czysty javac 25, tylko src/ + solution/RobotEscapeCoordinator.java,
 #                           bez pakietów, bez pól statycznych, jedna klasa publiczna
+#   ./zad02.sh suite [filtr] seria testów „A teraz mnie wypierdol” w terminalu (runner/RunnerScenarios.java),
+#                           po kolei, do pierwszego niezaliczonego; filtr to wyrażenie na id, np. tunel albo /1$
 #   ./zad02.sh doc          generuje Javadoc kodu prowadzącego do out/doc i go otwiera
 #   ./zad02.sh clean        usuwa out/
 #
@@ -59,8 +61,15 @@ case "${1:-build}" in
   dev)   shift; command -v node >/dev/null || { echo "Brak node (brew install node)" >&2; exit 1; }
          export JAVA_HOME; exec node dev.mjs "$@" ;;
   check) check ;;
+  suite) shift; build
+         "$JAVA" -cp out/classes Runner --suite-list | grep -o '"id":"[^"]*"' | cut -d'"' -f4 | grep -E "${1:-.}" | {
+           n=0; while read -r id; do
+             n=$((n + 1)); end=$("$JAVA" -cp out/classes Runner --scenario "$id" | grep '"type":"end"')
+             echo "$n. $id: ${end:-brak zdarzenia end}"
+             [[ $end == *'"ok":true'* ]] || { echo "Padł test $id (szczegóły: ./zad02.sh run --scenario $id)"; exit 1; }
+           done; echo "Wszystkie testy ($n) zaliczone"; } ;;
   doc)   rm -rf out/doc; "$JAVA_HOME/bin/javadoc" -quiet -encoding UTF-8 -docencoding UTF-8 -charset UTF-8 \
            -d out/doc src/*.java && echo "out/doc/index.html" && { [[ -n "${NO_OPEN:-}" ]] || open out/doc/index.html; } ;;
   clean) rm -rf out ;;
-  *)     sed -n '2,16p' "$0"; exit 1 ;;
+  *)     sed -n '2,18p' "$0"; exit 1 ;;
 esac
